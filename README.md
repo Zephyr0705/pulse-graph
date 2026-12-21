@@ -4,6 +4,10 @@ A lightweight 2D graph view for [Obsidian](https://obsidian.md). Hover a note an
 
 ![Hovering a note sends light pulses along its links](images/demo.png)
 
+## Why Pulse Graph?
+
+It keeps the familiar look of the default graph view, but makes connections easier to follow. Pulses appear only for the note you select, only when you need them, because a graph where everything pulses at once is hard to read.
+
 ## Features
 
 - **Pulses on hover**: see at a glance what a note is connected to.

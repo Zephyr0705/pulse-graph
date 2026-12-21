@@ -1,7 +1,7 @@
 {
   "id": "pulse-graph",
   "name": "Pulse Graph",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "minAppVersion": "1.7.2",
   "description": "Explore your notes in a lightweight 2D graph where light pulses travel along the links of the note you hover.",
   "author": "Zephyr",

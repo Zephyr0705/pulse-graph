@@ -351,7 +351,7 @@ class PulseGraphView extends ItemView {
     const s = this.plugin.settings;
     const root = this.contentEl;
     this.light = s.useThemeBackground
-      ? document.body.hasClass("theme-light")
+      ? root.ownerDocument.body.hasClass("theme-light")
       : s.bgLight + s.bgGlow / 2 >= 50;
     root.toggleClass("ng-themebg", s.useThemeBackground);
     root.toggleClass("ng-dark", !s.useThemeBackground && !this.light);
@@ -1042,11 +1042,10 @@ type BoolKey = {
   [K in keyof NGSettings]: NGSettings[K] extends boolean ? K : never;
 }[keyof NGSettings];
 
-/** Obsidian 1.13 introduced the declarative (searchable) settings API. */
-const DECLARATIVE = "1.13.0";
-
 class NGSettingTab extends PluginSettingTab {
   private plugin: PulseGraphPlugin;
+  /** For each setting, puts its current value back into its control. */
+  private showCurrent = new Map<keyof NGSettings, () => void>();
 
   constructor(app: App, plugin: PulseGraphPlugin) {
     super(app, plugin);
@@ -1068,6 +1067,7 @@ class NGSettingTab extends PluginSettingTab {
       setting
         .addSlider((sl) => {
           comp = sl;
+          this.showCurrent.set(key, () => sl.setValue(s[key]));
           sl.setLimits(min, max, step)
             .setValue(s[key])
             .onChange((v) => {
@@ -1075,7 +1075,7 @@ class NGSettingTab extends PluginSettingTab {
               this.plugin.changed(kind);
             });
           // Newer versions always show the value next to the slider.
-          if (!requireApiVersion(DECLARATIVE)) sl.setDynamicTooltip();
+          if (!requireApiVersion("1.13.0")) sl.setDynamicTooltip();
         })
         .addExtraButton((b) =>
           b
@@ -1094,12 +1094,13 @@ class NGSettingTab extends PluginSettingTab {
   private toggle(name: string, desc: string, key: BoolKey, kind: ChangeKind = "style"): SettingRow {
     const build = (setting: Setting): void => {
       const s = this.plugin.settings;
-      setting.addToggle((t) =>
+      setting.addToggle((t) => {
+        this.showCurrent.set(key, () => t.setValue(s[key]));
         t.setValue(s[key]).onChange((v) => {
           s[key] = v;
           this.plugin.changed(kind);
-        })
-      );
+        });
+      });
     };
     return { name, desc, build };
   }
@@ -1225,8 +1226,8 @@ class NGSettingTab extends PluginSettingTab {
     }
   }
 
+  /** Show the current settings in the controls that are already on screen. */
   private refresh(): void {
-    if (requireApiVersion(DECLARATIVE)) this.update();
-    else this.display();
+    for (const show of this.showCurrent.values()) show();
   }
 }

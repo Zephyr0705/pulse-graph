@@ -191,7 +191,7 @@ function glowSprite(hue: number, sat: number, light: number): HTMLCanvasElement 
   if (cached) return cached;
   if (spriteCache.size > 600) spriteCache.clear();
 
-  const c = document.createElement("canvas");
+  const c = createEl("canvas");
   c.width = c.height = 64;
   const g = c.getContext("2d");
   if (g) {
@@ -321,7 +321,7 @@ class PulseGraphView extends ItemView {
   async onClose(): Promise<void> {
     this.scheduleRebuild.cancel();
     this.sim?.stop();
-    if (this.raf != null) cancelAnimationFrame(this.raf);
+    if (this.raf != null) window.cancelAnimationFrame(this.raf);
     this.raf = null;
   }
 
@@ -793,7 +793,7 @@ class PulseGraphView extends ItemView {
   private requestRender(): void {
     if (this.raf != null || !this.ctx) return;
     this.lastT = performance.now();
-    this.raf = requestAnimationFrame(this.frame);
+    this.raf = window.requestAnimationFrame(this.frame);
   }
 
   private frame = (now: number): void => {
@@ -824,7 +824,7 @@ class PulseGraphView extends ItemView {
 
     const simActive = this.sim ? this.sim.alpha() > this.sim.alphaMin() : false;
     if (simActive || this.focus || (this.down && this.down.moved)) {
-      this.raf = requestAnimationFrame(this.frame);
+      this.raf = window.requestAnimationFrame(this.frame);
     }
   };
 

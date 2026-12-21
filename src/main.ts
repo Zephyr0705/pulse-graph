@@ -1067,7 +1067,7 @@ class NGSettingTab extends PluginSettingTab {
       setting
         .addSlider((sl) => {
           comp = sl;
-          this.showCurrent.set(key, () => sl.setValue(s[key]));
+          this.showCurrent.set(key, () => void sl.setValue(s[key]));
           sl.setLimits(min, max, step)
             .setValue(s[key])
             .onChange((v) => {
@@ -1095,7 +1095,7 @@ class NGSettingTab extends PluginSettingTab {
     const build = (setting: Setting): void => {
       const s = this.plugin.settings;
       setting.addToggle((t) => {
-        this.showCurrent.set(key, () => t.setValue(s[key]));
+        this.showCurrent.set(key, () => void t.setValue(s[key]));
         t.setValue(s[key]).onChange((v) => {
           s[key] = v;
           this.plugin.changed(kind);

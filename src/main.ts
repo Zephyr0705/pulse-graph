@@ -5,11 +5,13 @@ import {
   Plugin,
   PluginSettingTab,
   Setting,
+  SettingDefinitionItem,
   SliderComponent,
   TFile,
   WorkspaceLeaf,
   debounce,
   getAllTags,
+  requireApiVersion,
 } from "obsidian";
 import {
   Simulation,
@@ -76,7 +78,7 @@ type NumKey = {
   [K in keyof NGSettings]: NGSettings[K] extends number ? K : never;
 }[keyof NGSettings];
 
-/** style: recolour/redraw only. layout: also node sizes (re-settle). physics: forces. rebuild: re-read vault. */
+/** style: recolor/redraw only. layout: also node sizes (re-settle). physics: forces. rebuild: re-read vault. */
 type ChangeKind = "style" | "layout" | "physics" | "rebuild";
 
 const DEFAULT_SETTINGS: NGSettings = {
@@ -365,7 +367,7 @@ class PulseGraphView extends ItemView {
   private styleNode(n: GNode): void {
     const s = this.plugin.settings;
     n.hue = wrapHue(s.nodeHue + ((n.grp % 1000) / 1000) * s.nodeHueRange);
-    // Pale colours vanish on a light background, so darken them there.
+    // Pale colors vanish on a light background, so darken them there.
     const l = this.light ? s.nodeLight * 0.65 : s.nodeLight;
     n.color = `hsl(${n.hue}, ${s.nodeSat}%, ${l}%)`;
     n.glow = glowSprite(n.hue, s.nodeSat, Math.max(30, l - 10));
@@ -1024,6 +1026,25 @@ export default class PulseGraphPlugin extends Plugin {
 /* Settings tab                                                        */
 /* ------------------------------------------------------------------ */
 
+/** One line in the settings tab. Both settings APIs below are fed from these. */
+interface SettingRow {
+  name: string;
+  desc: string;
+  build: (setting: Setting) => void;
+}
+
+interface SettingSection {
+  heading: string;
+  rows: SettingRow[];
+}
+
+type BoolKey = {
+  [K in keyof NGSettings]: NGSettings[K] extends boolean ? K : never;
+}[keyof NGSettings];
+
+/** Obsidian 1.13 introduced the declarative (searchable) settings API. */
+const DECLARATIVE = "1.13.0";
+
 class NGSettingTab extends PluginSettingTab {
   private plugin: PulseGraphPlugin;
 
@@ -1033,7 +1054,6 @@ class NGSettingTab extends PluginSettingTab {
   }
 
   private slider(
-    el: HTMLElement,
     name: string,
     desc: string,
     key: NumKey,
@@ -1041,130 +1061,172 @@ class NGSettingTab extends PluginSettingTab {
     max: number,
     step: number,
     kind: ChangeKind = "style"
-  ): void {
-    const s = this.plugin.settings;
-    let comp: SliderComponent | undefined;
-    new Setting(el)
-      .setName(name)
-      .setDesc(desc)
-      .addSlider((sl) => {
-        comp = sl;
-        sl.setLimits(min, max, step)
-          .setValue(s[key])
-          .setDynamicTooltip()
-          .onChange((v) => {
-            s[key] = v;
-            this.plugin.changed(kind);
-          });
-      })
-      .addExtraButton((b) =>
-        b
-          .setIcon("rotate-ccw")
-          .setTooltip("Reset to default")
-          .onClick(() => {
-            s[key] = DEFAULT_SETTINGS[key];
-            comp?.setValue(DEFAULT_SETTINGS[key]);
-            this.plugin.changed(kind);
-          })
+  ): SettingRow {
+    const build = (setting: Setting): void => {
+      const s = this.plugin.settings;
+      let comp: SliderComponent | undefined;
+      setting
+        .addSlider((sl) => {
+          comp = sl;
+          sl.setLimits(min, max, step)
+            .setValue(s[key])
+            .onChange((v) => {
+              s[key] = v;
+              this.plugin.changed(kind);
+            });
+          // Newer versions always show the value next to the slider.
+          if (!requireApiVersion(DECLARATIVE)) sl.setDynamicTooltip();
+        })
+        .addExtraButton((b) =>
+          b
+            .setIcon("rotate-ccw")
+            .setTooltip("Reset to default")
+            .onClick(() => {
+              s[key] = DEFAULT_SETTINGS[key];
+              comp?.setValue(DEFAULT_SETTINGS[key]);
+              this.plugin.changed(kind);
+            })
+        );
+    };
+    return { name, desc, build };
+  }
+
+  private toggle(name: string, desc: string, key: BoolKey, kind: ChangeKind = "style"): SettingRow {
+    const build = (setting: Setting): void => {
+      const s = this.plugin.settings;
+      setting.addToggle((t) =>
+        t.setValue(s[key]).onChange((v) => {
+          s[key] = v;
+          this.plugin.changed(kind);
+        })
       );
+    };
+    return { name, desc, build };
   }
 
-  private heading(el: HTMLElement, name: string): void {
-    new Setting(el).setName(name).setHeading();
+  private sections(): SettingSection[] {
+    return [
+      {
+        heading: "Background",
+        rows: [
+          this.toggle(
+            "Use Obsidian theme background",
+            "On: ignore the color sliders below and follow the current theme.",
+            "useThemeBackground"
+          ),
+          this.slider("Hue", "Background color (0–360).", "bgHue", 0, 360, 1),
+          this.slider("Saturation", "0 = grey, 100 = vivid.", "bgSat", 0, 100, 1),
+          this.slider("Lightness (edges)", "Brightness at the screen edges.", "bgLight", 0, 100, 1),
+          this.slider("Center glow", "How much brighter the center is than the edges.", "bgGlow", 0, 30, 1),
+        ],
+      },
+      {
+        heading: "Nodes",
+        rows: [
+          this.slider("Node size", "Overall size multiplier.", "nodeSize", 0.3, 3, 0.05, "layout"),
+          this.slider("Size by link count", "How much more links enlarge a node. 0 = all equal.", "nodeSizeByLinks", 0, 4, 0.1, "layout"),
+          this.slider("Node hue", "Starting color (0–360).", "nodeHue", 0, 360, 1),
+          this.slider("Hue spread", "Different top-level folders get colors within this range. 0 = one color.", "nodeHueRange", 0, 360, 1),
+          this.slider("Node saturation", "", "nodeSat", 0, 100, 1),
+          this.slider("Node lightness", "", "nodeLight", 20, 95, 1),
+          this.slider("Glow size", "0 = no glow.", "glowSize", 0, 3, 0.05),
+          this.slider("Glow opacity", "", "glowOpacity", 0, 1, 0.01),
+          this.slider("Dim unrelated nodes", "How much other nodes fade while hovering.", "dimOthers", 0, 1, 0.01),
+        ],
+      },
+      {
+        heading: "Links (not hovered)",
+        rows: [
+          this.slider("Link hue", "", "edgeHue", 0, 360, 1),
+          this.slider("Link saturation", "", "edgeSat", 0, 100, 1),
+          this.slider("Link opacity", "0 = hidden until hover.", "idleEdgeOpacity", 0, 0.5, 0.01),
+          this.slider("Link width", "", "idleEdgeWidth", 0, 3, 0.05),
+        ],
+      },
+      {
+        heading: "Hover rays",
+        rows: [
+          this.slider("Ray width", "0 = pulses only.", "rayWidth", 0, 4, 0.1),
+          this.slider("Ray opacity", "", "rayOpacity", 0, 1, 0.01),
+          this.slider("Ray curvature", "0 = straight lines.", "rayCurve", 0, 1, 0.01),
+          this.slider("Accent ratio", "Share of rays drawn in the accent color.", "accentRatio", 0, 1, 0.01),
+          this.slider("Accent hue", "Color of accent rays and pulses (default orange).", "accentHue", 0, 360, 1),
+          this.slider("Hovered node bloom", "Glow around the hovered node. 0 = off.", "focusBloom", 0, 3, 0.05),
+        ],
+      },
+      {
+        heading: "Light pulses",
+        rows: [
+          this.slider("Pulse speed", "", "pulseSpeed", 0.1, 4, 0.1),
+          this.slider("Pulses per link", "0 = none.", "pulsesPerLink", 0, 5, 1),
+          this.slider("Pulse size", "In pixels.", "pulseSize", 0, 40, 1),
+          this.slider("Pulse trail", "Length of the fading tail.", "pulseTrail", 0, 10, 1),
+          this.slider("Pulse hue", "Color of the regular pulses.", "pulseHue", 0, 360, 1),
+        ],
+      },
+      {
+        heading: "Layout",
+        rows: [
+          this.slider("Link distance", "Preferred length of a link.", "linkDistance", 10, 200, 1, "physics"),
+          this.slider("Repel force", "How strongly nodes push each other away.", "repelForce", 5, 400, 1, "physics"),
+          this.slider("Center pull", "How strongly nodes are pulled to the center.", "centerForce", 0, 0.2, 0.005, "physics"),
+        ],
+      },
+      {
+        heading: "Behavior",
+        rows: [
+          this.toggle(
+            "Show info panel",
+            "Title, link count, tags and an excerpt next to the hovered note.",
+            "showPanel"
+          ),
+          this.toggle("Show notes without links", "", "includeOrphans", "rebuild"),
+          {
+            name: "Reset all to defaults",
+            desc: "",
+            build: (setting) => {
+              setting.addButton((b) => {
+                b.setButtonText("Reset").onClick(() => {
+                  Object.assign(this.plugin.settings, DEFAULT_SETTINGS);
+                  this.plugin.changed("rebuild");
+                  this.refresh();
+                });
+                b.buttonEl.addClass("mod-warning");
+              });
+            },
+          },
+        ],
+      },
+    ];
   }
 
+  /** Obsidian 1.13 and later: also makes the settings searchable. */
+  getSettingDefinitions(): SettingDefinitionItem[] {
+    return this.sections().map((section) => ({
+      type: "group" as const,
+      heading: section.heading,
+      items: section.rows.map((row) => ({
+        name: row.name,
+        desc: row.desc,
+        render: (setting: Setting) => row.build(setting),
+      })),
+    }));
+  }
+
+  /** Obsidian before 1.13. */
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
-    const s = this.plugin.settings;
+    for (const section of this.sections()) {
+      new Setting(containerEl).setName(section.heading).setHeading();
+      for (const row of section.rows) {
+        row.build(new Setting(containerEl).setName(row.name).setDesc(row.desc));
+      }
+    }
+  }
 
-    // ---- Background
-    this.heading(containerEl, "Background");
-    new Setting(containerEl)
-      .setName("Use Obsidian theme background")
-      .setDesc("On: ignore the colour sliders below and follow the current theme.")
-      .addToggle((t) =>
-        t.setValue(s.useThemeBackground).onChange((v) => {
-          s.useThemeBackground = v;
-          this.plugin.changed("style");
-        })
-      );
-    this.slider(containerEl, "Hue", "Background colour (0–360).", "bgHue", 0, 360, 1);
-    this.slider(containerEl, "Saturation", "0 = grey, 100 = vivid.", "bgSat", 0, 100, 1);
-    this.slider(containerEl, "Lightness (edges)", "Brightness at the screen edges.", "bgLight", 0, 100, 1);
-    this.slider(containerEl, "Centre glow", "How much brighter the centre is than the edges.", "bgGlow", 0, 30, 1);
-
-    // ---- Nodes
-    this.heading(containerEl, "Nodes");
-    this.slider(containerEl, "Node size", "Overall size multiplier.", "nodeSize", 0.3, 3, 0.05, "layout");
-    this.slider(containerEl, "Size by link count", "How much more links enlarge a node. 0 = all equal.", "nodeSizeByLinks", 0, 4, 0.1, "layout");
-    this.slider(containerEl, "Node hue", "Starting colour (0–360).", "nodeHue", 0, 360, 1);
-    this.slider(containerEl, "Hue spread", "Different top-level folders get colours within this range. 0 = one colour.", "nodeHueRange", 0, 360, 1);
-    this.slider(containerEl, "Node saturation", "", "nodeSat", 0, 100, 1);
-    this.slider(containerEl, "Node lightness", "", "nodeLight", 20, 95, 1);
-    this.slider(containerEl, "Glow size", "0 = no glow.", "glowSize", 0, 3, 0.05);
-    this.slider(containerEl, "Glow opacity", "", "glowOpacity", 0, 1, 0.01);
-    this.slider(containerEl, "Dim unrelated nodes", "How much other nodes fade while hovering.", "dimOthers", 0, 1, 0.01);
-
-    // ---- Idle links
-    this.heading(containerEl, "Links (not hovered)");
-    this.slider(containerEl, "Link hue", "", "edgeHue", 0, 360, 1);
-    this.slider(containerEl, "Link saturation", "", "edgeSat", 0, 100, 1);
-    this.slider(containerEl, "Link opacity", "0 = hidden until hover.", "idleEdgeOpacity", 0, 0.5, 0.01);
-    this.slider(containerEl, "Link width", "", "idleEdgeWidth", 0, 3, 0.05);
-
-    // ---- Hover rays
-    this.heading(containerEl, "Hover rays");
-    this.slider(containerEl, "Ray width", "0 = pulses only.", "rayWidth", 0, 4, 0.1);
-    this.slider(containerEl, "Ray opacity", "", "rayOpacity", 0, 1, 0.01);
-    this.slider(containerEl, "Ray curvature", "0 = straight lines.", "rayCurve", 0, 1, 0.01);
-    this.slider(containerEl, "Accent ratio", "Share of rays drawn in the accent colour.", "accentRatio", 0, 1, 0.01);
-    this.slider(containerEl, "Accent hue", "Colour of accent rays and pulses (default orange).", "accentHue", 0, 360, 1);
-    this.slider(containerEl, "Hovered node bloom", "Glow around the hovered node. 0 = off.", "focusBloom", 0, 3, 0.05);
-
-    // ---- Pulses
-    this.heading(containerEl, "Light pulses");
-    this.slider(containerEl, "Pulse speed", "", "pulseSpeed", 0.1, 4, 0.1);
-    this.slider(containerEl, "Pulses per link", "0 = none.", "pulsesPerLink", 0, 5, 1);
-    this.slider(containerEl, "Pulse size", "In pixels.", "pulseSize", 0, 40, 1);
-    this.slider(containerEl, "Pulse trail", "Length of the fading tail.", "pulseTrail", 0, 10, 1);
-    this.slider(containerEl, "Pulse hue", "Colour of the regular pulses.", "pulseHue", 0, 360, 1);
-
-    // ---- Layout
-    this.heading(containerEl, "Layout");
-    this.slider(containerEl, "Link distance", "Preferred length of a link.", "linkDistance", 10, 200, 1, "physics");
-    this.slider(containerEl, "Repel force", "How strongly nodes push each other away.", "repelForce", 5, 400, 1, "physics");
-    this.slider(containerEl, "Centre pull", "How strongly nodes are pulled to the centre.", "centerForce", 0, 0.2, 0.005, "physics");
-
-    // ---- Behaviour
-    this.heading(containerEl, "Behaviour");
-    new Setting(containerEl)
-      .setName("Show info panel")
-      .setDesc("Title, link count, tags and an excerpt next to the hovered note.")
-      .addToggle((t) =>
-        t.setValue(s.showPanel).onChange((v) => {
-          s.showPanel = v;
-          this.plugin.changed("style");
-        })
-      );
-    new Setting(containerEl)
-      .setName("Show notes without links")
-      .addToggle((t) =>
-        t.setValue(s.includeOrphans).onChange((v) => {
-          s.includeOrphans = v;
-          this.plugin.changed("rebuild");
-        })
-      );
-
-    new Setting(containerEl).addButton((b) =>
-      b
-        .setButtonText("Reset all to defaults")
-        .setWarning()
-        .onClick(() => {
-          Object.assign(this.plugin.settings, DEFAULT_SETTINGS);
-          this.plugin.changed("rebuild");
-          this.display();
-        })
-    );
+  private refresh(): void {
+    if (requireApiVersion(DECLARATIVE)) this.update();
+    else this.display();
   }
 }

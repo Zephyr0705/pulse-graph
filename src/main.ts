@@ -295,8 +295,9 @@ class PulseGraphView extends ItemView {
     this.registerDomEvent(this.canvas, "pointermove", (e) => this.onPointerMove(e));
     this.registerDomEvent(this.canvas, "pointerup", (e) => this.onPointerUp(e));
     this.registerDomEvent(this.canvas, "pointercancel", (e) => this.onPointerCancel(e));
-    this.registerDomEvent(this.canvas, "pointerleave", () => {
-      if (!this.down) this.setHover(null);
+    this.registerDomEvent(this.canvas, "pointerleave", (e) => {
+      // Lifting a finger also "leaves" the canvas; keep the tapped note lit.
+      if (!this.down && e.pointerType !== "touch") this.setHover(null);
     });
     this.registerDomEvent(this.canvas, "wheel", (e) => this.onWheel(e), { passive: false });
 
